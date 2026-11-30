@@ -54,14 +54,14 @@ def _lowest_b_data(Y, b_values, TE_values, b_tolerance=0.05):
     return _mean_by_coordinate(te[mask], Y[mask])
 
 
-def _solve_nnls(A, y):
-    """Solve the nonnegative least-squares initializer robustly.
-
-    The MRI forward matrix is deliberately ill-conditioned and typically has
-    many more spectral-grid variables than measurements.  SciPy's default
-    active-set budget (3 * n_variables) can therefore terminate before
-    convergence.
+def _solve_nnls(A, y, x0=None):
+    """Solve the nonnegative least-squares initializer robustly
     """
+    if x0 is not None:                                   # NNLS that starts from x0 (scipy's nnls has no x0)
+        res = minimize(lambda f: 0.5 * np.sum((A @ f - y) ** 2), x0,
+                       jac=lambda f: A.T @ (A @ f - y),
+                       method="L-BFGS-B", bounds=[(0, None)] * A.shape[1])
+        return res.x, np.linalg.norm(A @ res.x - y)
     maxiter = max(3 * A.shape[1], 20 * A.shape[1])
     return nnls(A, y, maxiter=maxiter)
 
@@ -541,14 +541,14 @@ def define_initial_C_small(Y, U, W, M0, K):
 
 
 def define_initial_C_grid(Y, A, voxel_idx, K, axes, seed=0,
-                          return_diagnostics=False, min_fraction=0.0):
+                          return_diagnostics=False, min_fraction=0.0, x0=None):
     """Same as define_initial_C_NNLS, but for any grid. axes = list of 1D grid axes, e.g. [D_vals, T2_vals]."""
     axes = [np.asarray(a, dtype=float) for a in axes]
     shape = tuple(a.size for a in axes)
 
     spectra = []
     for v in voxel_idx:
-        f, _ = _solve_nnls(A, Y[:, v])
+        f, _ = _solve_nnls(A, Y[:, v], x0)              # x0 = optional starting point for NNLS
         spectra.append(f / f.sum() if f.sum() > 0 else f)
     tissue_spectrum = np.mean(spectra, axis=0)
     tissue_spectrum /= tissue_spectrum.sum()
@@ -678,14 +678,14 @@ def project_C_to_C_small(C, s, V_mat):
     return (s[:, np.newaxis] * V_mat.T) @ C
 
 def define_initial_C_grid(Y, A, voxel_idx, K, axes, seed=0,
-                          return_diagnostics=False, min_fraction=0.0):
+                          return_diagnostics=False, min_fraction=0.0, x0=None):
     """Same as define_initial_C_NNLS, but for any grid. axes = list of 1D grid axes, e.g. [D_vals, T2_vals]."""
     axes = [np.asarray(a, dtype=float) for a in axes]
     shape = tuple(a.size for a in axes)
 
     spectra = []
     for v in voxel_idx:
-        f, _ = _solve_nnls(A, Y[:, v])
+        f, _ = _solve_nnls(A, Y[:, v], x0)              # x0 = optional starting point for NNLS
         spectra.append(f / f.sum() if f.sum() > 0 else f)
     tissue_spectrum = np.mean(spectra, axis=0)
     tissue_spectrum /= tissue_spectrum.sum()
