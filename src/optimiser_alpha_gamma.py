@@ -55,15 +55,11 @@ def _lowest_b_data(Y, b_values, TE_values, b_tolerance=0.05):
 
 
 def _solve_nnls(A, y):
-    """Solve the nonnegative least-squares initializer robustly.
-
-    The MRI forward matrix is deliberately ill-conditioned and typically has
-    many more spectral-grid variables than measurements.  SciPy's default
-    active-set budget (3 * n_variables) can therefore terminate before
-    convergence.
-    """
-    maxiter = max(3 * A.shape[1], 20 * A.shape[1])
-    return nnls(A, y, maxiter=maxiter)
+    """Find f >= 0 that makes A @ f close to y, starting from a flat positive guess."""
+    error = lambda f: np.sum((A @ f - y) ** 2)
+    start = np.full(A.shape[1], 1 / A.shape[1])
+    result = minimize(error, start, bounds=[(0, None)] * A.shape[1])
+    return result.x
 
 
 def compute_loss(Y, UC, W, M0, alpha, lam, C_small, sigma2, w_floor=1e-10,
@@ -548,7 +544,7 @@ def define_initial_C_grid(Y, A, voxel_idx, K, axes, seed=0,
 
     spectra = []
     for v in voxel_idx:
-        f, _ = _solve_nnls(A, Y[:, v])
+        f = _solve_nnls(A, Y[:, v])
         spectra.append(f / f.sum() if f.sum() > 0 else f)
     tissue_spectrum = np.mean(spectra, axis=0)
     tissue_spectrum /= tissue_spectrum.sum()
@@ -608,7 +604,7 @@ def define_initial_C_NNLS_mean(Y, A, voxel_idx, K, D_vals, T2_vals,
 
     # Average the signals over voxels first, then solve one NNLS on the average
     y_mean = Y[:, list(voxel_idx)].mean(axis=1)
-    tissue_spectrum, _ = _solve_nnls(A, y_mean)
+    tissue_spectrum = _solve_nnls(A, y_mean)
     tissue_spectrum /= tissue_spectrum.sum()
     if min_fraction > 0:
         # cells below min_fraction of the maximum are set to zero before clustering
@@ -685,7 +681,7 @@ def define_initial_C_grid(Y, A, voxel_idx, K, axes, seed=0,
 
     spectra = []
     for v in voxel_idx:
-        f, _ = _solve_nnls(A, Y[:, v])
+        f = _solve_nnls(A, Y[:, v])
         spectra.append(f / f.sum() if f.sum() > 0 else f)
     tissue_spectrum = np.mean(spectra, axis=0)
     tissue_spectrum /= tissue_spectrum.sum()
@@ -763,11 +759,11 @@ def _data_driven_marginals(y, b_vals, TE_vals, D_vals, T2_vals, nB=None, nTE=Non
     b_te_min, y_te_min = _mean_by_coordinate(b[te_mask], y[te_mask, None])
 
     A_T2 = np.exp(-np.outer(te_b0, 1.0 / T2_vals))
-    m_T2, _ = _solve_nnls(A_T2, y_b0[:, 0])
+    m_T2 = _solve_nnls(A_T2, y_b0[:, 0])
     m_T2 = m_T2 / m_T2.sum() if m_T2.sum() > 0 else m_T2
 
     A_D = np.exp(-np.outer(b_te_min, D_vals))
-    m_D, _ = _solve_nnls(A_D, y_te_min[:, 0])
+    m_D = _solve_nnls(A_D, y_te_min[:, 0])
     m_D = m_D / m_D.sum() if m_D.sum() > 0 else m_D
     return m_D, m_T2
 
@@ -782,7 +778,7 @@ def _compute_marginals(f, D_vals, T2_vals):
 
 
 def _fit_MADCO_soft(A, S, D_vals, T2_vals, mt, reg_weight):
-    f_start, _ = _solve_nnls(A, S)
+    f_start = _solve_nnls(A, S)
 
     def objective(f):
         data_fit = np.sum((A @ f - S) ** 2)
